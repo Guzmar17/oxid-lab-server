@@ -1,0 +1,3 @@
+# LF everywhere, also on Windows checkouts: Postgres `copy` refuses a CSV with mixed line endings,
+# and the shell scripts in deploy/ run on Linux.
+* text=auto eol=lf
