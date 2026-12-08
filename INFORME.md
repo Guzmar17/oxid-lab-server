@@ -82,6 +82,51 @@ no se equivocara nunca.
 Qué hace que lo que fija una petición (`lab.login`, el rol) no llegue a la siguiente. Si alguien
 pudiera enviar SQL por la conexión de `ecb_app`, qué podría hacer y qué no.
 
+**Qué no llega a la petición siguiente.** Para cada petición, [lab/db.py](lab/db.py) abre una
+transacción y dentro de ella hace tres cosas: comprueba el token con `lab.whoami`, fija el login con
+`set_config('lab.login', login, true)` y cambia de rol con `set local role <grupo>`. El `true` y el
+`local` hacen lo mismo: el valor solo dura hasta el final de la transacción. Al hacer `commit` (o
+`rollback` si hay un error), la conexión vuelve a ser `ecb_app` con `lab.login` vacío, es decir,
+nadie. El test `test_it_ends_with_the_transaction` lo comprueba sobre la misma conexión. Con un
+`set role` sin `local` o un `set_config(…, false)`, el rol y el login se quedarían en la conexión,
+y la siguiente petición, de otra persona, empezaría con los permisos y las filas de la anterior.
+Además:
+
+- **El nombre del rol** viene de `lab.staff`. Solo entra en `set role` si está en `db.ROLES`, y entra
+  con `sql.Identifier`, porque un identificador no puede ir como parámetro `%s`.
+- **Los valores** (el token, el login) van siempre como parámetros, nunca pegados en el SQL.
+- **Cada error de la base de datos** se traduce a un código HTTP con `db.refusal`:
+  - falta un privilegio o una política rechaza la fila → **403**;
+  - la fila ya existe (duplicado) → **409**;
+  - se rompe una regla (`check`, referencia, `not null` o un valor mal formado) → **422**;
+  - cualquier otro error es un fallo del servidor y se lanza tal cual.
+
+**Qué podría hacer una inyección de SQL.** Quien consiguiera enviar SQL por la conexión de
+`ecb_app` actuaría como `ecb_app`.
+
+- **Podría:**
+  - cambiar a cualquiera de los dos grupos con `set role`, porque `ecb_app` es miembro de los dos;
+  - hacerse pasar por cualquier login con `set_config('lab.login', …)`, porque las políticas se fían
+    de ese valor.
+
+  Con eso podría leer las filas de toda la red, incluidos los nombres de los pacientes de cualquier
+  hospital (como un clínico de ese hospital). También podría hacer las escrituras que tienen los
+  grupos: registrar muestras y escribir resultados e informes.
+- **No podría:**
+  - borrar nada, ni cambiar el hospital de una muestra: ningún grupo tiene `delete`, ni `update` sobre
+    `sample`;
+  - leer `lab.staff` ni los hashes de los tokens: ningún grupo tiene permiso sobre esa tabla, y
+    `lab.whoami` solo devuelve la fila del token que se le pasa;
+  - crear, cambiar o borrar tablas, funciones o políticas: no tiene `create` en el esquema ni es
+    propietario de nada;
+  - convertirse en `lab_owner`, `ecb_backup` o `postgres`, porque no es miembro de esos roles; ni
+    saltarse una regla `check` o una clave.
+
+Por eso las consultas del servidor van siempre con parámetros. Los permisos y las políticas
+protegen de un fallo del código del servidor que se equivoque de persona, no de una inyección. Lo
+que sí garantizan es que, incluso con una inyección, el daño se limita a lo que pueden hacer los
+dos grupos.
+
 ## R8, R9 · El servidor y los informes
 
 Las órdenes `curl` y las respuestas: Laia ve una muestra de Riubaix y no una de l'Olivar (404);

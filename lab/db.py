@@ -43,14 +43,25 @@ def connect() -> psycopg.Connection:
 
 def token_of(authorization: str | None) -> str:
     """The token of an `Authorization: Bearer <token>` header; 401 without one."""
-    raise NotImplementedError("R7")
+    scheme, _, token = (authorization or "").strip().partition(" ")
+    token = token.strip()
+    if scheme.lower() != "bearer" or not token or " " in token:
+        raise HTTPError(401, "an Authorization: Bearer <token> header is needed", {"WWW-Authenticate": "Bearer"})
+    return token
 
 
 def refusal(error: psycopg.Error) -> HTTPError:
     """What a database error means to the client: a privilege or a policy → 403, a duplicate →
     409, a broken rule (check, reference, not null, a malformed value) → 422. Anything else is
     the server's fault and is raised as it is."""
-    raise NotImplementedError("R7")
+    match error:
+        case errors.InsufficientPrivilege():  # a grant missing, or a row a policy refuses (42501)
+            return HTTPError(403, "not allowed")
+        case errors.UniqueViolation():
+            return HTTPError(409, "it exists already")
+        case errors.CheckViolation() | errors.ForeignKeyViolation() | errors.NotNullViolation() | psycopg.DataError():
+            return HTTPError(422, error.diag.message_primary or "a rule of the data is broken")
+    raise error
 
 
 @contextmanager
@@ -58,4 +69,26 @@ def request(authorization: str | None) -> Iterator[tuple[psycopg.Connection, Per
     """The connection, in a transaction where the database knows the person; 401 for an unknown
     token. Commits when the block ends, rolls back when it raises; a database error becomes
     refusal()'s HTTPError."""
-    raise NotImplementedError("R7")
+    token = token_of(authorization)
+    conn = connect()
+    try:
+        # The transaction starts here (psycopg opens one at the first statement): whoami, the
+        # login and the role are all in it, and all of it ends at the commit or the rollback.
+        row = conn.execute("select login, role, hospital from lab.whoami(%s)", [token]).fetchone()
+        if row is None:
+            raise HTTPError(401, "unknown token", {"WWW-Authenticate": "Bearer"})
+        if row["role"] not in ROLES:  # an identifier goes into `set role` only from this list
+            raise RuntimeError(f"lab.staff gives {row['login']} an unknown role")
+        # true: local to the transaction. `local`: the same. Neither reaches the next request.
+        conn.execute("select set_config('lab.login', %s, true)", [row["login"]])
+        conn.execute(sql.SQL("set local role {}").format(sql.Identifier(row["role"])))
+        yield conn, Person(**row)
+        conn.commit()
+    except psycopg.Error as error:
+        conn.rollback()
+        raise refusal(error) from error
+    except BaseException:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
