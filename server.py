@@ -138,7 +138,7 @@ async def resistance(headers, organism: str = "ECO"):
     3 decimals), the rate null below MIN_N tests; 404 for an organism the network does not report.
     One query for everybody: the policy decides which hospitals it counts."""
     if organism not in ORGANISMS:
-        raise HTTPError(404, f"the network does not report {organism}")
+        raise HTTPError(404, f"no such organism: {organism}")
     with db.request(headers.get("authorization")) as (conn, _person):
         # A pending test (sir null) is not a tested one. No hospital here: the policy picks them.
         return conn.execute(

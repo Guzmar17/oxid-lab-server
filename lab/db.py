@@ -49,7 +49,7 @@ def token_of(authorization: str | None) -> str:
     scheme, _, token = (authorization or "").strip().partition(" ")
     token = token.strip()
     if scheme.lower() != "bearer" or not token or " " in token:
-        raise HTTPError(401, "an Authorization: Bearer <token> header is needed", BEARER)
+        raise HTTPError(401, "a token is needed: Authorization: Bearer <token>", BEARER)
     return token
 
 
@@ -57,13 +57,14 @@ def refusal(error: psycopg.Error) -> HTTPError:
     """What a database error means to the client: a privilege or a policy → 403, a duplicate →
     409, a broken rule (check, reference, not null, a malformed value) → 422. Anything else is
     the server's fault and is raised as it is."""
+    why = error.diag.message_primary
     match error:
         case errors.InsufficientPrivilege():  # a grant missing, or a row a policy refuses (42501)
-            return HTTPError(403, "not allowed")
+            return HTTPError(403, f"not allowed: {why}")
         case errors.UniqueViolation():
-            return HTTPError(409, "it exists already")
+            return HTTPError(409, f"it exists already: {why}")
         case errors.CheckViolation() | errors.ForeignKeyViolation() | errors.NotNullViolation() | psycopg.DataError():
-            return HTTPError(422, error.diag.message_primary or "a rule of the data is broken")
+            return HTTPError(422, f"a rule of the data is broken: {why}")
     raise error
 
 

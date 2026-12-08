@@ -12,6 +12,15 @@ VPN=${1:?"usage: postgres.sh <your VPN address, 10.0.x.y>"}
 HERE=$(cd "$(dirname "$0")" && pwd)
 
 sudo mkdir -p /srv/postgres /etc/ecb
-# TODO R11
+# pg_hba.conf with this account's VPN address, outside the data directory, read-only in the container.
+sed "s|VPN_ADDRESS|$VPN|" "$HERE/pg_hba.conf" | sudo tee /etc/ecb/pg_hba.conf >/dev/null
+sudo chmod 644 /etc/ecb/pg_hba.conf
+docker rm -f postgres >/dev/null 2>&1 || true
+# Postgres 18's image keeps its data under /var/lib/postgresql (18/docker inside it).
+docker run -d --name postgres --network host --restart unless-stopped \
+  -e POSTGRES_PASSWORD="$POSTGRES_PASSWORD" \
+  -v /srv/postgres:/var/lib/postgresql \
+  -v /etc/ecb/pg_hba.conf:/etc/ecb/pg_hba.conf:ro \
+  postgres:18 -c hba_file=/etc/ecb/pg_hba.conf -c listen_addresses='*'
 sleep 3
 docker exec postgres psql -U postgres -c "select version()" -c "table pg_hba_file_rules"
