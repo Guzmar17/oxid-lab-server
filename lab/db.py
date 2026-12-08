@@ -23,6 +23,9 @@ from . import config
 #: before it goes into `set role`: an identifier cannot be a parameter.
 ROLES = ("clinician", "microbiologist")
 
+#: A 401's header (pairs, as the server sends them): which kind of credentials to come back with.
+BEARER = [("www-authenticate", "Bearer")]
+
 
 @dataclass(frozen=True)
 class Person:
@@ -46,7 +49,7 @@ def token_of(authorization: str | None) -> str:
     scheme, _, token = (authorization or "").strip().partition(" ")
     token = token.strip()
     if scheme.lower() != "bearer" or not token or " " in token:
-        raise HTTPError(401, "an Authorization: Bearer <token> header is needed", {"WWW-Authenticate": "Bearer"})
+        raise HTTPError(401, "an Authorization: Bearer <token> header is needed", BEARER)
     return token
 
 
@@ -76,7 +79,7 @@ def request(authorization: str | None) -> Iterator[tuple[psycopg.Connection, Per
         # login and the role are all in it, and all of it ends at the commit or the rollback.
         row = conn.execute("select login, role, hospital from lab.whoami(%s)", [token]).fetchone()
         if row is None:
-            raise HTTPError(401, "unknown token", {"WWW-Authenticate": "Bearer"})
+            raise HTTPError(401, "unknown token", BEARER)
         if row["role"] not in ROLES:  # an identifier goes into `set role` only from this list
             raise RuntimeError(f"lab.staff gives {row['login']} an unknown role")
         # true: local to the transaction. `local`: the same. Neither reaches the next request.

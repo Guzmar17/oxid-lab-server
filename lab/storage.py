@@ -32,16 +32,23 @@ def bucket() -> str:
 
 def key_of(hospital: str, sample: str) -> str:
     """`RBX/RBX26-00001.pdf`."""
-    raise NotImplementedError("R9")
+    return f"{hospital}/{sample}.pdf"
 
 
 def put_report(s3, hospital: str, sample: str, pdf: bytes) -> dict:
     """Store the PDF under its key with its type, application/pdf; returns
     {"object_key": …, "sha256": hex, "bytes": n}. Not a PDF (it does not start with `%PDF-`) → ValueError."""
-    raise NotImplementedError("R9")
+    if not pdf.startswith(b"%PDF-"):
+        raise ValueError("not a PDF")
+    key = key_of(hospital, sample)
+    s3.put_object(Bucket=bucket(), Key=key, Body=pdf, ContentType="application/pdf")
+    return {"object_key": key, "sha256": hashlib.sha256(pdf).hexdigest(), "bytes": len(pdf)}
 
 
 def get_report(s3, key: str, sha256: str) -> bytes:
     """The PDF back; if its SHA-256 is not the one the database kept → ValueError (it is not
     what was stored: never serve it)."""
-    raise NotImplementedError("R9")
+    pdf = s3.get_object(Bucket=bucket(), Key=key)["Body"].read()
+    if hashlib.sha256(pdf).hexdigest() != sha256:
+        raise ValueError(f"{key} is not the report that was stored")
+    return pdf
