@@ -2,7 +2,11 @@
 Description=ECB A2-P1: a copy every night at 03:00
 
 [Timer]
-# TODO R12
+# Every day at 03:00 (the VM's clock). Persistent: if the VM was off at 03:00, the copy runs
+# as soon as it is back, instead of waiting for the next night.
+OnCalendar=*-*-* 03:00:00
+Persistent=true
+Unit=ecb-backup.service
 
 [Install]
 WantedBy=timers.target

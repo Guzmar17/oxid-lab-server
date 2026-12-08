@@ -29,18 +29,18 @@ def copy_file(conn: psycopg.Connection, table: str, path: Path) -> None:
     statement = sql.SQL("copy {} ({}) from stdin (format csv, header)").format(
         sql.Identifier("lab", table), sql.SQL(", ").join(map(sql.Identifier, columns))
     )
-    with conn.cursor() as cur, cur.copy(statement) as copy, path.open("rb") as file:
-        while block := file.read(1 << 16):
-            copy.write(block)
+    with conn.cursor() as cur, cur.copy(statement) as copy:
+        copy.write(path.read_bytes())  # the whole file, one `copy`: the files are small (< 1 MB)
 
 
 def counts(conn: psycopg.Connection) -> dict[str, int]:
     """Rows per table, as {"hospital": 3, …}."""
+    result = {}
     with conn.cursor(row_factory=tuple_row) as cur:
-        return {
-            table: cur.execute(sql.SQL("select count(*) from {}").format(sql.Identifier("lab", table))).fetchone()[0]
-            for table in FILES
-        }
+        for table in FILES:
+            query = sql.SQL("select count(*) from {}").format(sql.Identifier("lab", table))
+            result[table] = cur.execute(query).fetchone()[0]
+    return result
 
 
 def load(conn: psycopg.Connection, data: Path = config.DATA) -> dict[str, int]:
